@@ -24,7 +24,7 @@ DATA_DIR_NAME = "data"
 MARKER_REL = Path(DATA_DIR_NAME) / "version.json"
 LOG_REL = Path(DATA_DIR_NAME) / "logs" / "update.log"
 BACKUP_REL = Path(DATA_DIR_NAME) / "backups" / "updates"
-UPDATER_ID = "CRYSTAL_Update_v6"
+UPDATER_ID = "CRYSTAL_Update_v6.2"
 
 DEFAULT_VERSION = "6.0"
 DEFAULT_VERSION_NAME = "Version 6"
@@ -489,7 +489,7 @@ def install_update(install_dir: Path, payload: Path, *,
 
     tmp = install_dir / (APP_EXE_NAME + ".update.new")
     try:
-        say(f"Installing {DEFAULT_VERSION_NAME}...")
+        say(f"Installing {version_name}...")
         try:
             shutil.copy2(payload, tmp)
         except OSError as exc:

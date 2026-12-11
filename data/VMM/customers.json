@@ -22,7 +22,7 @@
     "company": "mayuresh agency",
     "contact_person": "",
     "address": "pune",
-    "city": "PUNE",
+    "city": "pune",
     "state": "Maharashtra",
     "pincode": "411033",
     "country": "",
@@ -30,7 +30,24 @@
     "phone": "8624012775",
     "email": "mayuresh1803@gmail.com",
     "created_at": "2026-11-14T15:20:54",
-    "updated_at": "2026-11-14T15:20:54",
+    "updated_at": "2026-11-23T18:59:21",
     "last_used": "2026-11-16T19:55:58"
+  },
+  {
+    "id": "16131722",
+    "name": "Rasool Mulla",
+    "company": "BRS Precision Manufacturing Pvt. Ltd.",
+    "contact_person": "",
+    "address": "Harohalli Industrial Area, Bangalore",
+    "city": "Bangalore",
+    "state": "Karnataka",
+    "pincode": "",
+    "country": "",
+    "gstin": "",
+    "phone": "",
+    "email": "quality@brsprecision.com",
+    "created_at": "2026-11-13",
+    "updated_at": "2026-11-13",
+    "last_used": ""
   }
 ]

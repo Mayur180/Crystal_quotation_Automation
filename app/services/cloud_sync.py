@@ -134,6 +134,11 @@ def _unmark_quotation_deleted(q_no: str) -> None:
         _write_deleted_quotations(numbers)
 
 
+def unmark_quotation_deleted(quotation_number: str) -> None:
+    """A quotation saved or regenerated again is no longer deleted."""
+    _unmark_quotation_deleted(quotation_number)
+
+
 def is_quotation_deleted(quotation_number: str) -> bool:
     return str(quotation_number or "").strip().upper() in _load_deleted_quotations()
 
@@ -303,6 +308,13 @@ def fetch_quotations_from_cloud(limit=100, module=None, silent=False, force=Fals
                             "date": row.get("Date", ""),
                             "customer_name": row.get("Customer", ""),
                             "customer_company": row.get("Company", ""),
+                            "customer_phone": str(row.get("Phone") or "").strip(),
+                            "customer_email": str(row.get("Email") or "").strip(),
+                            "customer_address": str(row.get("Address") or "").strip(),
+                            "customer_city": str(row.get("City") or "").strip(),
+                            "customer_state": str(row.get("State") or "").strip(),
+                            "customer_pincode": str(row.get("Pincode") or "").strip(),
+                            "customer_gstin": str(row.get("GSTIN") or "").strip().upper(),
                             "model": row.get("Model", ""),
                             "doc_type": "proforma" if ("prof" in str(row.get("Type", "")).lower() or q_no.upper().startswith("PI/")) else "quotation",
                             "grand_total": row.get("Grand Total", 0),

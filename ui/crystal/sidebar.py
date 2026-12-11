@@ -12,6 +12,7 @@ def get_nav_items(is_admin=False):
     items = [
         ("dashboard",   "◉",  "Dashboard",        "_go_dashboard"),
         ("quotes",      "📄", "Quotes",           "_go_quotes"),
+        ("register",    "🧾", "Sales Register",   "_go_register"),
         ("leads",       "🎯", "Leads",            "_go_leads"),
         ("products",    "📦", "Products",         "_go_products"),
         ("customers",   "👥", "Customers",        "_go_customers"),

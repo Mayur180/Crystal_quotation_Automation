@@ -42,18 +42,32 @@ class UserSession:
 # AUTHENTICATION
 # ============================================================
 
-def verify_credentials(username: str, password: str) -> Optional[UserSession]:
+def verify_credentials(username: str, password: str,
+                       refresh_timeout: float = 2.0) -> Optional[UserSession]:
     """
     Verify username + password.
 
     Returns:
         UserSession on success
         None on failure (bad username, wrong password, inactive account)
+
+    The local user file is checked immediately; the Google Sheet is only
+    consulted (briefly) when the username is unknown here, so a normal
+    login never waits for the network.
     """
     if not username or not password:
         return None
 
     user = find_user_by_username(username)
+    if not user and refresh_timeout:
+        # A brand-new account created on another PC may not be in the
+        # local cache yet. Give the sheet a short chance in that case.
+        try:
+            from app.services.user_service import refresh_users
+            refresh_users(timeout=refresh_timeout)
+        except Exception:
+            pass
+        user = find_user_by_username(username)
     if not user:
         return None
 

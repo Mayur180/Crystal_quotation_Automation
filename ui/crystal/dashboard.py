@@ -1163,6 +1163,31 @@ class Dashboard(tk.Tk):
                     if value and not record.get(key):
                         record[key] = value
 
+            # Old revisions were prefilled with only name/company, so their
+            # saved copies can have blank customer fields. Fill any blanks
+            # from the sheet row, then from the base quotation for revisions.
+            def _fill_from(source):
+                if not source or source is record:
+                    return
+                for key, value in source.items():
+                    if value and not record.get(key):
+                        record[key] = value
+
+            _fill_from(next(
+                (r for r in all_records
+                 if str(r.get("quotation_number", "")) == str(q_no)),
+                None,
+            ))
+            q_upper = str(q_no).upper()
+            if "-R" in q_upper:
+                base_no = q_upper.split("-R")[0]
+                _fill_from(next(
+                    (r for r in all_records
+                     if str(r.get("quotation_number", "")).upper() == base_no),
+                    None,
+                ))
+                _fill_from(get_quotation(base_no))
+
             # Legacy records predate stored line items — recover them from
             # the generated Word file when it is available.
             if not record.get("items"):
@@ -1396,6 +1421,7 @@ class Dashboard(tk.Tk):
         handlers = {
             "dashboard":   self._go_home,
             "quotes":      self._open_history,
+            "register":    self._open_sales_register,
             "products":    self._open_products,
             "customers":   self._open_customers,
             "reports":     self._open_reports,
@@ -1454,6 +1480,13 @@ class Dashboard(tk.Tk):
             MonthlyReport(self)
         except Exception as e:
             W.Toast.show(self, f"Could not open Reports: {e}", kind="error")
+
+    def _open_sales_register(self):
+        try:
+            from ui.crystal.sales_register_window import SalesRegisterWindow
+            SalesRegisterWindow(self)
+        except Exception as e:
+            W.Toast.show(self, f"Could not open Sales Register: {e}", kind="error")
 
     def _open_settings(self):
         try:

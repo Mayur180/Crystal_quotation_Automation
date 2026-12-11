@@ -8,7 +8,8 @@
       "is_active": true,
       "created_at": "2026-10-13",
       "role": "admin",
-      "modules": ""
+      "modules": "",
+      "_synced": true
     },
     {
       "user_id": "U002",
@@ -18,7 +19,8 @@
       "is_active": true,
       "created_at": "2026-10-13",
       "role": "",
-      "modules": ""
+      "modules": "",
+      "_synced": true
     },
     {
       "user_id": "U003",
@@ -28,7 +30,8 @@
       "is_active": true,
       "created_at": "2026-10-13",
       "role": "",
-      "modules": ""
+      "modules": "",
+      "_synced": true
     },
     {
       "user_id": "U004",
@@ -39,7 +42,8 @@
       "is_active": true,
       "created_at": "2026-10-26",
       "created_by": "admin",
-      "modules": ""
+      "modules": "",
+      "_synced": true
     }
   ]
 }

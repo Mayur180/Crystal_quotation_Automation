@@ -62,6 +62,9 @@ def _dedupe_key(action, payload):
             str(payload.get(k) or "").strip().lower()
             for k in ("name", "company", "phone", "email")
         )
+    if action == "save_terms":
+        # The whole list goes in one payload; the newest save wins.
+        return "terms"
     return ""
 
 

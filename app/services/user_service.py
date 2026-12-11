@@ -11,10 +11,14 @@ they are shared across all modules.
 """
 
 import json
+import threading
 from pathlib import Path
 from typing import Optional
 
 from app.services.paths import get_data_root
+
+
+_USERS_LOCK = threading.RLock()
 
 
 # ============================================================
@@ -49,9 +53,10 @@ def load_users() -> list[dict]:
 def save_users(users: list[dict]) -> None:
     """Write all users back to Users.json."""
     p = _users_file()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump({"users": users}, f, indent=2)
+    with _USERS_LOCK:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"users": users}, f, indent=2)
 
 
 def find_user_by_username(username: str) -> Optional[dict]:
@@ -97,9 +102,10 @@ def load_permissions() -> list[dict]:
 
 def save_permissions(perms: list[dict]) -> None:
     p = _access_file()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump({"permissions": perms}, f, indent=2)
+    with _USERS_LOCK:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"permissions": perms}, f, indent=2)
 
 
 def get_user_modules(user_id: str) -> list[str]:
@@ -285,16 +291,38 @@ def sync_user_to_sheet(user):
     try:
         import threading
         from app.services.google_sheet_service import send_to_sheet
-        
+
+        payload = {
+            key: value for key, value in (user or {}).items()
+            if not str(key).startswith("_") and key != "password"
+        }
+        payload["action"] = "user"
+        user_id = payload.get("user_id")
+
         def _background_sync():
             try:
-                send_to_sheet(user)
+                if send_to_sheet(payload):
+                    _mark_synced(user_id)
             except Exception as e:
                 print(f"[sheet-sync] Background error: {e}")
-        
+
         threading.Thread(target=_background_sync, daemon=True).start()
     except Exception as e:
         print(f"[sheet-sync] Import error: {e}")
+
+
+def _mark_synced(user_id):
+    """Remember that the sheet confirmed this account exists."""
+    if not user_id:
+        return
+    with _USERS_LOCK:
+        users = load_users()
+        for u in users:
+            if u.get("user_id") == user_id:
+                if not u.get("_synced"):
+                    u["_synced"] = True
+                    save_users(users)
+                return
 
 def activate_user(user_id):
     """Mark a user active again."""
@@ -343,61 +371,190 @@ def delete_user(user_id, *, by_username=""):
     perms = [p for p in load_permissions() if p.get("user_id") != user_id]
     save_permissions(perms)
 
+    _push_user_delete(target)
     return target
 
 
-def fetch_users_from_sheet():
+def _push_user_delete(user):
+    """Remove the account from the shared Users sheet as well."""
+    try:
+        import threading
+        from app.services.google_sheet_service import send_to_sheet
+
+        payload = {
+            "action": "delete_user",
+            "user_id": user.get("user_id"),
+            "username": user.get("username"),
+        }
+
+        def _background_delete():
+            try:
+                send_to_sheet(payload)
+            except Exception as e:
+                print(f"[sheet-sync] Delete push failed: {e}")
+
+        threading.Thread(target=_background_delete, daemon=True).start()
+    except Exception as e:
+        print(f"[sheet-sync] Delete import error: {e}")
+
+
+def _sheet_active(value):
+    """Sheet 'Active' cell -> True/False, or None when blank/unknown."""
+    text = str(value if value is not None else "").strip().lower()
+    if not text:
+        return None
+    if text in ("true", "yes", "y", "1", "active"):
+        return True
+    if text in ("false", "no", "n", "0", "inactive"):
+        return False
+    return None
+
+
+def _can_still_drop(kept_users, candidate):
+    """Never remove the base admin or the last active admin."""
+    if candidate.get("user_id") == "U001":
+        return False
+    if (candidate.get("role") or "").lower() != "admin":
+        return True
+    if not candidate.get("is_active", True):
+        return True
+    other_admins = [
+        u for u in kept_users
+        if u.get("user_id") != candidate.get("user_id")
+        and u.get("is_active", True)
+        and (u.get("role") or "").lower() == "admin"
+    ]
+    return bool(other_admins)
+
+
+def _clear_saved_session_if_gone(users):
+    """Drop the remembered login on this PC when that user is revoked."""
+    try:
+        from app.services.session_service import load_session, clear_session
+        saved = load_session()
+        if not saved:
+            return
+        name = str(saved.get("username") or "").strip().lower()
+        alive = any(
+            str(u.get("username") or "").strip().lower() == name
+            and u.get("is_active", True)
+            for u in users
+        )
+        if name and not alive:
+            clear_session()
+            print(f"[user-sync] Saved login for '{name}' cleared (account revoked).")
+    except Exception:
+        pass
+
+
+def fetch_users_from_sheet(timeout=10):
     """Fetch users from Google Sheets and update local Users.json.
-    
-    Returns True if successful, False otherwise.
+
+    The sheet is the master list: an account deleted there is removed
+    locally on every PC, so the person can no longer log in. Accounts the
+    sheet has never confirmed (created offline, push still pending) are
+    kept. Returns True when the sheet answered, False otherwise.
     """
     try:
         import requests
         from app.services.google_sheet_service import WEBHOOK_URL
-        from app.services.paths import get_data_root
-        import json
-        
-        # Send GET request to fetch users
+
         response = requests.get(
             WEBHOOK_URL,
             params={"action": "get_users"},
-            timeout=10
+            timeout=timeout
         )
-        
-        if response.status_code == 200:
-            data = response.json()
-            sheet_users = data.get("users", [])
-            
-            # Merge sheet users with local users (sheet is master)
+
+        if response.status_code != 200:
+            return False
+        data = response.json()
+        if not isinstance(data, dict) or data.get("status") != "ok":
+            return False
+        sheet_users = data.get("users") or []
+        if not isinstance(sheet_users, list):
+            return False
+
+        with _USERS_LOCK:
             local_users = load_users()
-            local_by_id = {u.get("user_id"): u for u in local_users}
-            
+            local_by_id = {
+                str(u.get("user_id") or ""): u for u in local_users
+                if u.get("user_id")
+            }
+
             merged = []
+            sheet_ids = set()
             for su in sheet_users:
-                uid = su.get("user_id")
-                if uid in local_by_id:
-                    local_user = local_by_id[uid]
-                    # Only update non-sensitive fields; KEEP the local password!
-                    for key in ("username", "full_name", "role", "is_active", "modules"):
-                        if key in su:
-                            local_user[key] = su[key]
+                if not isinstance(su, dict):
+                    continue
+                uid = str(su.get("user_id") or "").strip()
+                if not uid:
+                    continue
+                sheet_ids.add(uid)
+                local_user = local_by_id.get(uid)
+                if local_user is not None:
+                    # Keep the locally held password; take the rest.
+                    for key in ("username", "full_name", "role"):
+                        value = su.get(key)
+                        if value not in (None, ""):
+                            local_user[key] = str(value)
+                    active = _sheet_active(su.get("active", su.get("is_active")))
+                    if active is not None:
+                        local_user["is_active"] = active
+                    local_user["_synced"] = True
                     merged.append(local_user)
                 else:
-                    # New user from sheet: keep as-is, but it won't have a password
-                    # until the admin sets one locally.
-                    merged.append(su)
-            
-            # Add any local-only users (not in sheet yet)
-            sheet_ids = {u.get("user_id") for u in sheet_users}
-            for lu in local_users:
-                if lu.get("user_id") not in sheet_ids:
-                    merged.append(lu)
-            
+                    # New account from the sheet: no password yet, so it
+                    # cannot log in until an admin sets one here.
+                    new_user = {k: v for k, v in su.items()
+                                if k not in ("password", "active")}
+                    active = _sheet_active(su.get("active", su.get("is_active")))
+                    new_user["is_active"] = True if active is None else active
+                    new_user["_synced"] = True
+                    merged.append(new_user)
+
+            dropped = []
+            if sheet_ids:
+                # Revocation: drop accounts the sheet used to know but no
+                # longer lists. Blank sheet = suspicious, so nothing is
+                # dropped in that case.
+                for lu in local_users:
+                    uid = str(lu.get("user_id") or "")
+                    if uid in sheet_ids:
+                        continue
+                    if not lu.get("_synced"):
+                        merged.append(lu)
+                        continue
+                    if not _can_still_drop(merged, lu):
+                        merged.append(lu)
+                        continue
+                    dropped.append(lu)
+            else:
+                merged.extend(
+                    lu for lu in local_users
+                    if str(lu.get("user_id") or "") not in sheet_ids
+                )
+
             if merged:
                 save_users(merged)
-            print(f"[user-sync] Fetched {len(sheet_users)} users from Google Sheets.")
-            return True
+            if dropped:
+                dropped_ids = {u.get("user_id") for u in dropped}
+                save_permissions([
+                    p for p in load_permissions()
+                    if p.get("user_id") not in dropped_ids
+                ])
+                names = ", ".join(
+                    str(u.get("username") or u.get("user_id")) for u in dropped)
+                print(f"[user-sync] Access removed (deleted from sheet): {names}")
+                _clear_saved_session_if_gone(merged)
+
+        print(f"[user-sync] Fetched {len(sheet_users)} users from Google Sheets.")
+        return True
     except Exception as e:
         print(f"[user-sync] Could not fetch users: {e}")
-    
+
     return False
+
+
+def refresh_users(timeout=5):
+    """Refresh accounts before a login. Best effort — offline keeps the cache."""
+    return fetch_users_from_sheet(timeout=timeout)

@@ -28,14 +28,14 @@ datas = [
 binaries = []
 
 hiddenimports = [
-    'bcrypt', 'requests', 'docx', 'docx2pdf', 'pymupdf',
+    'bcrypt', 'requests', 'docx', 'docx2pdf', 'pymupdf', 'fpdf',
     'PIL', 'PIL.Image', 'PIL.ImageTk',
     'tkinter', 'tkinter.ttk', 'tkinter.messagebox', 'tkinter.filedialog',
     'json', 'threading', 'datetime', 'decimal', 'pathlib',
     'win32com', 'win32com.client', 'pythoncom', 'pywintypes',
 ]
 
-for pkg in ('docx', 'pymupdf', 'docx2pdf', 'certifi'):
+for pkg in ('docx', 'pymupdf', 'docx2pdf', 'certifi', 'fpdf'):
     tmp_ret = collect_all(pkg)
     datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 

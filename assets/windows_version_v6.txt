@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(6, 0, 0, 0),
-    prodvers=(6, 0, 0, 0),
+    filevers=(6, 2, 0, 0),
+    prodvers=(6, 2, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -14,11 +14,11 @@ VSVersionInfo(
       StringTable('040904B0', [
         StringStruct('CompanyName', 'ARMATECH ASSOCIATES'),
         StringStruct('FileDescription', 'CRYSTAL Quotation Manager'),
-        StringStruct('FileVersion', '6.0.0.0'),
+        StringStruct('FileVersion', '6.2.0.0'),
         StringStruct('InternalName', 'CRYSTAL_Quotation_Manager'),
         StringStruct('OriginalFilename', 'CRYSTAL_Quotation_Manager.exe'),
         StringStruct('ProductName', 'CRYSTAL Quotation Manager'),
-        StringStruct('ProductVersion', 'Version 6'),
+        StringStruct('ProductVersion', 'Version 6.2'),
         StringStruct('LegalCopyright', 'ARMATECH ASSOCIATES')
       ])
     ]),

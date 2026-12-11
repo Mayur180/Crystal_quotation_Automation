@@ -1,9 +1,26 @@
-{
-  "terms": {
-    "Delivery": "WITHIN 2-3 WEEKS",
-    "Payment": "50% ADVANCE AND BALANCE AGAINST PROFORMA INVOICE",
-    "Transport Charges": "FREIGHT TO PAY BASIS",
-    "Validity": "15 DAYS",
-    "Warranty": "1 Year warranty from the date of purchase. Warranty applicable on manufacturing defects only."
+[
+  {
+    "title": "Delivery",
+    "value": "WITHIN 2-3 WEEKS"
+  },
+  {
+    "title": "Payment",
+    "value": "100 % AGAINST PROFORMA INVOICE"
+  },
+  {
+    "title": "Packing Charges",
+    "value": "@3.5%"
+  },
+  {
+    "title": "Transport Charges",
+    "value": "FREIGHT TO PAY BASIS"
+  },
+  {
+    "title": "Validity",
+    "value": "15 DAYS"
+  },
+  {
+    "title": "Warranty",
+    "value": "1 Year warranty from the date of purchase. Warranty applicable on manufacturing defects only."
   }
-}
+]

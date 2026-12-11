@@ -900,10 +900,11 @@ def _page_break(doc):
 # HEADER / FOOTER
 # ============================================================
 
-def _add_page_number(paragraph):
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+def _add_page_number(paragraph, *, align_right=True, prefix="Page "):
+    if align_right:
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
-    run = paragraph.add_run("Page ")
+    run = paragraph.add_run(prefix)
 
     run.font.name = FONT
     run.font.size = Pt(8)
@@ -1110,7 +1111,12 @@ def _configure_sections(doc, include_logo=True):
         run.font.size = Pt(7)
         run.font.color.rgb = MEDIUM_GREY
 
-        _add_page_number(fp)
+        # Page number sits at the right edge in the same footer line;
+        # a right tab keeps it clear of the company text.
+        from docx.enum.text import WD_TAB_ALIGNMENT
+        fp.paragraph_format.tab_stops.add_tab_stop(
+            _Mm(186), WD_TAB_ALIGNMENT.RIGHT)
+        _add_page_number(fp, align_right=False, prefix="\tPage ")
 
 
 # ============================================================
@@ -1755,6 +1761,34 @@ def _amount_in_words_helper(value):
     except Exception:
         return f"{float(value):,.2f} Rupees Only"
 
+
+# GST state codes for the buyer block (29 Karnataka etc.).
+GST_STATE_CODES = {
+    "andhra pradesh": "37", "arunachal pradesh": "12", "assam": "18",
+    "bihar": "10", "chhattisgarh": "22", "delhi": "07", "goa": "30",
+    "gujarat": "24", "haryana": "06", "himachal pradesh": "02",
+    "jammu & kashmir": "01", "jammu and kashmir": "01", "jharkhand": "20",
+    "karnataka": "29", "kerala": "32", "madhya pradesh": "23",
+    "maharashtra": "27", "manipur": "14", "meghalaya": "17", "mizoram": "15",
+    "nagaland": "13", "odisha": "21", "puducherry": "34", "punjab": "03",
+    "rajasthan": "08", "sikkim": "11", "tamil nadu": "33", "telangana": "36",
+    "tripura": "16", "uttar pradesh": "09", "uttarakhand": "05",
+    "west bengal": "19", "chandigarh": "04", "ladakh": "38",
+    "lakshadweep": "31", "andaman and nicobar islands": "35",
+}
+
+
+def _buyer_state_line(state, gst_type):
+    """Buyer state-code line; 'Local' only when the sale is intra-state."""
+    state = str(state or "").strip()
+    if not state:
+        return ""
+    code = GST_STATE_CODES.get(state.lower(), "")
+    prefix = f"{code} " if code else ""
+    if str(gst_type or "").strip().upper() == "IGST":
+        return f"State Code : {prefix}{state} (IGST)"
+    return f"State Code : {prefix}{state} (CGST + SGST (Local))"
+
 def _crystal_page(
     doc,
     quotation_number,
@@ -1823,6 +1857,32 @@ def _crystal_page(
             r.font.name = FONT
         return p
 
+    def _drop_empty_after(table):
+        # python-docx appends an empty Normal-style paragraph after every
+        # nested table (11 pt line + 8 pt after), which shows up as a large
+        # blank band. Remove it; a real paragraph always follows.
+        sib = table._tbl.getnext()
+        while sib is not None:
+            nxt = sib.getnext()
+            if sib.tag == qn('w:p') and not "".join(sib.itertext()).strip():
+                sib.getparent().remove(sib)
+            sib = nxt
+
+    def _zero_pad(paragraph):
+        # 2 pt paragraph mark; w:rPr must be the last child of w:pPr or
+        # Word ignores it and the line keeps the 11 pt Normal height.
+        paragraph.paragraph_format.space_before = Pt(0)
+        paragraph.paragraph_format.space_after = Pt(0)
+        pPr = paragraph._p.get_or_add_pPr()
+        rPr = pPr.find(qn('w:rPr'))
+        if rPr is None:
+            rPr = OxmlElement('w:rPr')
+            pPr.append(rPr)
+        for tag in ('w:sz', 'w:szCs'):
+            el = OxmlElement(tag)
+            el.set(qn('w:val'), '2')
+            rPr.append(el)
+
     # ── 1. THE OUTER BOX (1x1 Table) ──
     outer_box = doc.add_table(rows=1, cols=1)
     outer_box.style = "Table Grid"
@@ -1850,6 +1910,45 @@ def _crystal_page(
         tblBorders.append(el)
     tblPr.append(tblBorders)
 
+    def _rule():
+        # Divider line on a 2 pt paragraph mark so it hugs the text
+        # (a default 11 pt empty paragraph added ~5 mm of dead space).
+        p = outer_cell.add_paragraph()
+        _zero_pad(p)
+        p.paragraph_format.space_before = Pt(2)
+        p.paragraph_format.space_after = Pt(2)
+        pPr = p._p.get_or_add_pPr()
+        pBdr = OxmlElement('w:pBdr')
+        bottom = OxmlElement('w:bottom')
+        bottom.set(qn('w:val'), 'single')
+        bottom.set(qn('w:sz'), '6')
+        bottom.set(qn('w:color'), 'auto')
+        pBdr.append(bottom)
+        spacing = pPr.find(qn('w:spacing'))
+        if spacing is not None:
+            spacing.addprevious(pBdr)
+        else:
+            pPr.append(pBdr)
+
+    def _shade_paragraph(paragraph, fill="C2CEC2"):
+        # Header band behind a section title (w:shd must sit before
+        # w:spacing/w:rPr in w:pPr or Word ignores it).
+        pPr = paragraph._p.get_or_add_pPr()
+        shd = OxmlElement('w:shd')
+        shd.set(qn('w:val'), 'clear')
+        shd.set(qn('w:color'), 'auto')
+        shd.set(qn('w:fill'), fill)
+        pPr.insert_element_before(
+            shd,
+            'w:tabs', 'w:suppressAutoHyphens', 'w:kinsoku', 'w:wordWrap',
+            'w:overflowPunct', 'w:topLinePunct', 'w:autoSpaceDE',
+            'w:autoSpaceDN', 'w:bidi', 'w:adjustRightInd', 'w:snapToGrid',
+            'w:spacing', 'w:ind', 'w:contextualSpacing', 'w:mirrorIndents',
+            'w:suppressOverlap', 'w:jc', 'w:textDirection', 'w:textAlignment',
+            'w:textboxTightWrap', 'w:outlineLvl', 'w:divId', 'w:cnfStyle',
+            'w:rPr', 'w:sectPr', 'w:pPrChange',
+        )
+
     # ── 2. HEADER (Inside the outer box) ──
     header_tbl = outer_cell.add_table(rows=1, cols=2)
     header_tbl.autofit = False
@@ -1869,6 +1968,11 @@ def _crystal_page(
     left_cell.text = ""
     p_logo = left_cell.paragraphs[0]
     p_logo.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    # Normal style's 8 pt space-after + 1.08 line made the header band
+    # ~9 pt taller than the logo itself.
+    p_logo.paragraph_format.space_before = Pt(0)
+    p_logo.paragraph_format.space_after = Pt(0)
+    p_logo.paragraph_format.line_spacing = 1.0
     if logo_path:
         try:
             run = p_logo.add_run()
@@ -1908,18 +2012,10 @@ def _crystal_page(
     r = p.add_run("Mob No.: 7020991684 | Email: armatech@gmail.com | Website: www.armatechassociates.com")
     r.font.size = Pt(8)
 
+    _drop_empty_after(header_tbl)
+
     # Horizontal Line
-    p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(2)
-    pPr = p._p.get_or_add_pPr()
-    pBdr = OxmlElement('w:pBdr')
-    bottom = OxmlElement('w:bottom')
-    bottom.set(qn('w:val'), 'single')
-    bottom.set(qn('w:sz'), '6')
-    bottom.set(qn('w:color'), 'auto')
-    pBdr.append(bottom)
-    pPr.append(pBdr)
+    _rule()
 
     # ── GST / PAN Bar ──
     p = outer_cell.add_paragraph()
@@ -1928,17 +2024,7 @@ def _crystal_page(
     r.font.size = Pt(8)
 
     # Horizontal Line
-    p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(2)
-    pPr = p._p.get_or_add_pPr()
-    pBdr = OxmlElement('w:pBdr')
-    bottom = OxmlElement('w:bottom')
-    bottom.set(qn('w:val'), 'single')
-    bottom.set(qn('w:sz'), '6')
-    bottom.set(qn('w:color'), 'auto')
-    pBdr.append(bottom)
-    pPr.append(pBdr)
+    _rule()
 
     # ── QUOTATION Bar ──
     is_proforma = str(kwargs.get("doc_type") or "quotation").strip().lower().startswith("prof")
@@ -1949,24 +2035,16 @@ def _crystal_page(
     r.font.size = Pt(12); r.font.bold = True
 
     # Horizontal Line
-    p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(2)
-    pPr = p._p.get_or_add_pPr()
-    pBdr = OxmlElement('w:pBdr')
-    bottom = OxmlElement('w:bottom')
-    bottom.set(qn('w:val'), 'single')
-    bottom.set(qn('w:sz'), '6')
-    bottom.set(qn('w:color'), 'auto')
-    pBdr.append(bottom)
-    pPr.append(pBdr)
+    _rule()
 
     # ── CUSTOMER + META ──
     cust = customer or {}
     inner_tbl = outer_cell.add_table(rows=1, cols=2)
     inner_tbl.autofit = False
-    inner_tbl.columns[0].width = Mm(90)
-    inner_tbl.columns[1].width = Mm(80)
+    for col, width_mm in enumerate((120, 60)):
+        inner_tbl.columns[col].width = Mm(width_mm)
+        for row in inner_tbl.rows:
+            row.cells[col].width = Mm(width_mm)
     
     left_c = inner_tbl.cell(0, 0)
     right_c = inner_tbl.cell(0, 1)
@@ -1989,10 +2067,14 @@ def _crystal_page(
         r = p.add_run(f"GST. No. : {cust['gstin']}")
         r.font.size = Pt(9)
         
-    p = left_c.add_paragraph()
-    p.paragraph_format.space_after = Pt(1)
-    r = p.add_run("State Code : 27 Maharashtra (SC-GST (Local))")
-    r.font.size = Pt(9)
+    state_line = _buyer_state_line(cust.get("state"), kwargs.get("gst_type"))
+    if state_line:
+        p = left_c.add_paragraph()
+        p.paragraph_format.space_after = Pt(1)
+        r = p.add_run(state_line)
+        r.font.size = Pt(9)
+
+    _drop_empty_after(inner_tbl)
 
     right_c.text = ""
     p = right_c.paragraphs[0]
@@ -2015,17 +2097,7 @@ def _crystal_page(
     r.font.size = Pt(9)
 
     # Horizontal Line
-    p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(2)
-    pPr = p._p.get_or_add_pPr()
-    pBdr = OxmlElement('w:pBdr')
-    bottom = OxmlElement('w:bottom')
-    bottom.set(qn('w:val'), 'single')
-    bottom.set(qn('w:sz'), '6')
-    bottom.set(qn('w:color'), 'auto')
-    pBdr.append(bottom)
-    pPr.append(pBdr)
+    _rule()
 
     # ── KIND ATTN ──
     attn_name = (
@@ -2043,17 +2115,7 @@ def _crystal_page(
     r.font.size = Pt(9); r.font.bold = True
 
     # Horizontal Line
-    p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(2)
-    pPr = p._p.get_or_add_pPr()
-    pBdr = OxmlElement('w:pBdr')
-    bottom = OxmlElement('w:bottom')
-    bottom.set(qn('w:val'), 'single')
-    bottom.set(qn('w:sz'), '6')
-    bottom.set(qn('w:color'), 'auto')
-    pBdr.append(bottom)
-    pPr.append(pBdr)
+    _rule()
 
     # ── GREETING ──
     p = outer_cell.add_paragraph()
@@ -2075,9 +2137,12 @@ def _crystal_page(
     r.font.size = Pt(9)
 
     # ── PRODUCT TABLE ──
-    # Add empty paragraph for spacing
-    outer_cell.add_paragraph()
-    
+    # Small controlled gap (default empty paragraph would add ~7 mm)
+    p = outer_cell.add_paragraph()
+    _zero_pad(p)
+    p.paragraph_format.space_before = Pt(2)
+    p.paragraph_format.space_after = Pt(2)
+
     cols = ["S.N.", "Description", "Hsn/Sac", "Tax%", "Quantity", "Unit", "Rate", "Dis%", "Amount"]
     widths = [8, 58, 18, 10, 12, 10, 18, 10, 22]
 
@@ -2216,6 +2281,22 @@ def _crystal_page(
             align = WD_ALIGN_PARAGRAPH.LEFT if i == 1 else (WD_ALIGN_PARAGRAPH.RIGHT if i in (2, 3, 4, 6, 7, 8) else WD_ALIGN_PARAGRAPH.LEFT)
             set_cell(tbl.cell(idx, i), v, size=8, align=align)
 
+    # Short quotations leave a large blank band between the box and the page
+    # footer. Stretch the description rows so the table fills that space; on
+    # longer quotes the page is already full, so leave them natural. Long
+    # custom terms eat into the free space, so shrink the stretch for them.
+    term_count = len(selected_terms or [])
+    stretch_mm = {1: 45.0, 2: 28.0, 3: 20.0}.get(len(item_list), 0.0)
+    stretch_mm -= max(0, term_count - 6) * 4.5
+    if stretch_mm > 0:
+        for idx in range(1, len(item_list) + 1):
+            row = tbl.rows[idx]
+            trPr = row._tr.get_or_add_trPr()
+            trPr.insert(0, OxmlElement("w:cantSplit"))
+            _set_row_min_height(row, stretch_mm)
+            for cell in row.cells:
+                cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+
     # Totals calculations
     t = totals or {}
     packing_amt = float(t.get("packing") or 0.0)
@@ -2291,109 +2372,64 @@ def _crystal_page(
     set_cell(merged_label, "Grand Total", size=8, align=WD_ALIGN_PARAGRAPH.RIGHT, bold=True)
     set_cell(r_grand.cells[8], f"{grand:,.2f}", size=8, align=WD_ALIGN_PARAGRAPH.RIGHT, bold=True)
 
-    # Add empty paragraph for spacing after table
-    outer_cell.add_paragraph()
-
-    # ── HSN / SAC-WISE TAX SUMMARY ──
-    try:
-        groups = {}
-        base_items = 0.0
-        for item in item_list:
-            base_val = float(item.get("total", 0))
-            base_items += base_val
-            key = (str(item.get("hsn") or "85059000"), float(item.get("tax_rate", 18.0)))
-            groups[key] = groups.get(key, 0.0) + base_val
-
-        if groups:
-            overhead_amt = packing_amt + transport_amt - buyback_amt
-            p = outer_cell.add_paragraph()
-            p.paragraph_format.space_before = Pt(2)
-            p.paragraph_format.space_after = Pt(2)
-            r = p.add_run("HSN / SAC-wise Tax Summary :")
-            r.font.size = Pt(8); r.font.bold = True
-
-            if "IGST" in gst_type:
-                hdr = ["HSN/SAC", "Taxable Value", "GST Rate", "IGST", "Total Tax"]
-                col_w = [30, 47, 26, 42, 42]
-            else:
-                hdr = ["HSN/SAC", "Taxable Value", "GST Rate", "CGST", "SGST", "Total Tax"]
-                col_w = [25, 38, 20, 34, 34, 36]
-
-            sum_tbl = outer_cell.add_table(rows=1 + len(groups), cols=len(hdr))
-            sum_tbl.style = "Table Grid"
-            sum_tbl.autofit = False
-            for ci, cw in enumerate(col_w):
-                sum_tbl.columns[ci].width = Mm(cw)
-                for row in sum_tbl.rows:
-                    row.cells[ci].width = Mm(cw)
-
-            for ci, h in enumerate(hdr):
-                set_cell(sum_tbl.cell(0, ci), h, bold=True, size=7,
-                         align=WD_ALIGN_PARAGRAPH.RIGHT if ci else WD_ALIGN_PARAGRAPH.LEFT,
-                         bg=BG_HDR)
-
-            for ridx, ((hsn, rate), base_val) in enumerate(sorted(groups.items()), start=1):
-                share = (base_val / base_items) if base_items else 0.0
-                taxable = base_val + overhead_amt * share
-                tax_amt = _money2(taxable * rate / 100.0)
-                vals = [hsn, f"{_money2(taxable):,.2f}", f"{rate:g}%"]
-                if "IGST" in gst_type:
-                    vals += [f"{tax_amt:,.2f}", f"{tax_amt:,.2f}"]
-                else:
-                    half_tax = _money2(tax_amt / 2)
-                    vals += [f"{half_tax:,.2f}", f"{half_tax:,.2f}",
-                             f"{_money2(half_tax * 2):,.2f}"]
-                for ci, v in enumerate(vals):
-                    set_cell(sum_tbl.cell(ridx, ci), v, size=7,
-                             align=WD_ALIGN_PARAGRAPH.RIGHT if ci else WD_ALIGN_PARAGRAPH.LEFT)
-    except Exception as _e:
-        print(f"[quotation] HSN summary skipped: {_e}")
+    _drop_empty_after(tbl)
 
     # Subject to Pune
     p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(4)
-    p.paragraph_format.space_after = Pt(4)
+    p.paragraph_format.space_before = Pt(8)
+    p.paragraph_format.space_after = Pt(6)
     r = p.add_run('" Subject to Pune jurisdiction only "')
     r.font.size = Pt(9); r.font.bold = True
 
     # Horizontal Line
-    p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(2)
-    pPr = p._p.get_or_add_pPr()
-    pBdr = OxmlElement('w:pBdr')
-    bottom = OxmlElement('w:bottom')
-    bottom.set(qn('w:val'), 'single')
-    bottom.set(qn('w:sz'), '6')
-    bottom.set(qn('w:color'), 'auto')
-    pBdr.append(bottom)
-    pPr.append(pBdr)
+    _rule()
 
-    # ── TERMS ──
-    p = outer_cell.add_paragraph()
-    p.paragraph_format.space_before = Pt(4)
+    # ── TERMS + FOOTER (atomic block) ──
+    # Word ignores keep-with-next inside the outer table cell, so this
+    # whole section gets a single-row table with cantSplit: it either
+    # fits on the page whole or moves to the next page whole.
+    terms_tbl = outer_cell.add_table(rows=1, cols=1)
+    terms_tbl.autofit = False
+    terms_tbl.columns[0].width = Mm(180)
+    trPr = terms_tbl.rows[0]._tr.get_or_add_trPr()
+    trPr.append(OxmlElement('w:cantSplit'))
+
+    terms_cell = terms_tbl.cell(0, 0)
+    terms_cell.text = ""
+    tcPr = terms_cell._tc.get_or_add_tcPr()
+    tc_mar = OxmlElement('w:tcMar')
+    for side in ('top', 'left', 'bottom', 'right'):
+        el = OxmlElement(f'w:{side}')
+        el.set(qn('w:w'), '0')
+        el.set(qn('w:type'), 'dxa')
+        tc_mar.append(el)
+    tcPr.append(tc_mar)
+
+    p = terms_cell.paragraphs[0]
+    p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(4)
     r = p.add_run("TERMS AND CONDITIONS :")
     r.font.size = Pt(10); r.font.bold = True
+    _shade_paragraph(p)
 
     terms = selected_terms or [
         {"title": "Delivery", "value": "WITHIN 2-3 WEEKS"},
-        {"title": "Payment", "value": "50% ADVANCE AND BALANCE AGAINST PROFORMA INVOICE"},
+        {"title": "Payment", "value": "50% ADVANCE AND BALANCE AGAINST PROFORMA INVOICE and 30 days credits"},
         {"title": "Transport Charges", "value": "FREIGHT TO PAY BASIS"},
         {"title": "Validity", "value": "15 DAYS"},
         {"title": "Warranty", "value": "1 Year warranty from the date of purchase. Warranty applicable on manufacturing defects only."},
     ]
 
     for term in terms:
-        p = outer_cell.add_paragraph()
+        p = terms_cell.add_paragraph()
         p.paragraph_format.space_after = Pt(2)
         r1 = p.add_run(term.get("title", "") + "  ")
         r1.font.size = Pt(9); r1.font.bold = True
         r2 = p.add_run(term.get("value", ""))
         r2.font.size = Pt(9)
 
-    # Horizontal Line
-    p = outer_cell.add_paragraph()
+    # Horizontal Line (inside the same block so it never orphans)
+    p = terms_cell.add_paragraph()
     p.paragraph_format.space_before = Pt(4)
     p.paragraph_format.space_after = Pt(2)
     pPr = p._p.get_or_add_pPr()
@@ -2406,10 +2442,15 @@ def _crystal_page(
     pPr.append(pBdr)
 
     # ── FOOTER ──
-    foot_tbl = outer_cell.add_table(rows=1, cols=2)
+    # One row only: the disclaimer lives in the signature cell so the
+    # block can never become a one-line page.
+    foot_tbl = terms_cell.add_table(rows=1, cols=2)
     foot_tbl.autofit = False
     foot_tbl.columns[0].width = Mm(100)
     foot_tbl.columns[1].width = Mm(66)
+
+    trPr = foot_tbl.rows[0]._tr.get_or_add_trPr()
+    trPr.append(OxmlElement('w:cantSplit'))
     
     left_f = foot_tbl.cell(0, 0)
     right_f = foot_tbl.cell(0, 1)
@@ -2418,8 +2459,9 @@ def _crystal_page(
     p = left_f.paragraphs[0]
     r = p.add_run("Bank Details :")
     r.font.size = Pt(9); r.font.bold = True
-    
-    for line in ["Name:HDFC BANK", "A/c.Name: ARMATECH ASSOCIATES", "A/c.No.: 01852320002300", "Branch: Nigdi", "IFSC: HDFC0000185"]:
+    _shade_paragraph(p)
+
+    for line in ["Name: HDFC BANK", "A/c. Name: ARMATECH ASSOCIATES", "A/c. No.: 01852320002300", "Branch: Nigdi", "IFSC: HDFC0000185"]:
         p = left_f.add_paragraph()
         p.paragraph_format.space_after = Pt(1)
         r = p.add_run(line)
@@ -2438,16 +2480,28 @@ def _crystal_page(
     r = p.add_run("Authorised Signatory")
     r.font.size = Pt(9)
 
-    # Bottom Disclaimer
-    p = outer_cell.add_paragraph()
+    # Bottom Disclaimer (kept with the signature block)
+    p = right_f.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_before = Pt(6)
     r = p.add_run(
         "As It is auto computer generated Proforma Invoice No Signature Is Required"
         if is_proforma else
         "As It is auto computer generated Quotation No Signature Is Required"
     )
-    r.font.size = Pt(8); r.font.italic = True
+    r.font.size = Pt(7.5); r.font.italic = True
+
+    # Word wants a paragraph after a table inside a cell; drop the
+    # stray empty ones and leave a single 1 pt filler so the block
+    # does not grow tall enough to spill onto a blank extra page.
+    _drop_empty_after(foot_tbl)
+    _drop_empty_after(terms_tbl)
+
+    for container in (terms_cell, outer_cell):
+        _zero_pad(container.add_paragraph())
+    # Word appends its own 9 pt paragraph after the document's last
+    # table, which lands on an otherwise blank extra page.
+    _zero_pad(doc.add_paragraph())
 
 def generate_quotation(
     customer_name="",
@@ -2797,6 +2851,7 @@ def generate_quotation(
         totals,
         selected_terms=selected_terms,
         doc_type=doc_type,
+        gst_type=gst_type,
         **call_kwargs,
     )
 

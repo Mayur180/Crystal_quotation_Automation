@@ -11,8 +11,8 @@ class TermsEditor(tk.Toplevel):
         super().__init__(parent)
         self.title("CRYSTAL | Edit Terms & Conditions")
         self.configure(bg=T.BG)
-        self.geometry("820x660")
-        self.minsize(720, 560)
+        self.geometry("900x760")
+        self.minsize(760, 660)
         self.transient(parent)
         self.grab_set()
         try:
@@ -85,14 +85,17 @@ class TermsEditor(tk.Toplevel):
         )
         self.tree.heading("title", text="Term", anchor="w")
         self.tree.heading("value", text="Value", anchor="w")
-        self.tree.column("title", width=200, anchor="w")
-        self.tree.column("value", width=520, anchor="w", stretch=True)
+        self.tree.column("title", width=210, anchor="w", stretch=False)
+        self.tree.column("value", width=680, anchor="w", stretch=False)
         self.tree.tag_configure("evenrow", background=T.SURFACE_ALT)
         self.tree.tag_configure("oddrow", background=T.SURFACE)
 
         vsb = ttk.Scrollbar(list_card, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=vsb.set)
+        hsb = ttk.Scrollbar(list_card, orient="horizontal",
+                            command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
         vsb.pack(side="right", fill="y", pady=2, padx=(0, 2))
+        hsb.pack(side="bottom", fill="x", padx=2, pady=(0, 2))
         self.tree.pack(side="left", fill="both", expand=True, padx=2, pady=2)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
 
@@ -104,6 +107,12 @@ class TermsEditor(tk.Toplevel):
 
         inner = tk.Frame(editor, bg=T.SURFACE)
         inner.pack(fill="x", padx=16, pady=14)
+
+        tk.Label(
+            inner,
+            text="Select a term above to edit it, then click Update selected.",
+            bg=T.SURFACE, fg=T.TEXT_FAINT, font=T.FONT_SMALL,
+        ).pack(anchor="w", pady=(0, 10))
 
         tk.Label(
             inner, text="TERM TITLE", bg=T.SURFACE,
@@ -139,9 +148,14 @@ class TermsEditor(tk.Toplevel):
         )
         self.value_text.pack(fill="x", padx=8, pady=6)
 
+        btn_row = tk.Frame(inner, bg=T.SURFACE)
+        btn_row.pack(fill="x")
+        W.GhostButton(
+            btn_row, "Add as new", self._add, padx=14, pady=6,
+        ).pack(side="left")
         W.PrimaryButton(
-            inner, "Add term", self._add, padx=16, pady=6,
-        ).pack(anchor="e")
+            btn_row, "Update selected", self._update_selected, padx=16, pady=6,
+        ).pack(side="left", padx=(8, 0))
 
         list_card.pack_forget()
         actions.pack_forget()
@@ -199,6 +213,22 @@ class TermsEditor(tk.Toplevel):
         self._refresh_list()
         self.tree.selection_set(str(len(self.working_terms) - 1))
 
+    def _update_selected(self):
+        index = self._selected()
+        if index is None:
+            messagebox.showinfo(
+                "Select a term",
+                "Choose a term in the list, then update it.",
+                parent=self,
+            )
+            return
+        fields = self._read_fields()
+        if not fields:
+            return
+        self.working_terms[index] = {"title": fields[0], "value": fields[1]}
+        self._refresh_list()
+        self.tree.selection_set(str(index))
+
     def _delete(self):
         index = self._selected()
         if index is None:
@@ -229,6 +259,15 @@ class TermsEditor(tk.Toplevel):
         self.tree.selection_set(str(index + 1))
 
     def _save(self):
+        # A term is selected and its fields were edited but "Update
+        # selected" was not clicked - keep the edit instead of dropping it.
+        index = self._selected()
+        if index is not None and 0 <= index < len(self.working_terms):
+            title = self.title_var.get().strip()
+            value = self.value_text.get("1.0", "end").strip()
+            current = self.working_terms[index]
+            if title and value and (current["title"], current["value"]) != (title, value):
+                self.working_terms[index] = {"title": title, "value": value}
         self.result = [(t["title"], t["value"]) for t in self.working_terms]
         self.destroy()
 

@@ -1,6 +1,6 @@
-APP_VERSION = "6.0"
+APP_VERSION = "6.2"
 
-APP_VERSION_NAME = "Version 6"
+APP_VERSION_NAME = "Version 6.2"
 
 PROJECT_NAME = "CRYSTAL Quotation Automation"
 

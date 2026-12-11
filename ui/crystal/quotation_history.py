@@ -159,7 +159,7 @@ class QuotationHistory(tk.Toplevel):
         super().__init__(parent)
 
         self.title("CRYSTAL | Quotation History")
-        self.geometry("1180x720")
+        self.geometry("1400x800")
         self.minsize(1000, 600)
         self.configure(bg=self.BG)
         W.set_window_icon(self)
@@ -403,8 +403,8 @@ class QuotationHistory(tk.Toplevel):
             "offer_no": 150,
             "date": 105,
             "status": 90,
-            "customer": 180,
-            "company": 190,
+            "customer": 350,
+            "company": 350,
             "model": 130,
             "total": 130,
             "files": 100,
@@ -1491,13 +1491,22 @@ class QuotationHistory(tk.Toplevel):
         if not self.selected_number:
             return None
         rec = get_quotation(self.selected_number) if get_quotation else None
-        if rec:
-            return rec
         # Records created on another PC exist only in the cloud list.
+        cloud = None
         for r in self._all_records:
             if str(r.get("quotation_number", "")).strip() == str(self.selected_number).strip():
-                return r
-        return None
+                cloud = r
+                break
+        if rec and cloud:
+            # Old saved copies can have blank customer fields; the sheet row
+            # is the better source for those, while the local copy keeps the
+            # cart lines and file paths.
+            merged = dict(rec)
+            for key, value in cloud.items():
+                if value and not merged.get(key):
+                    merged[key] = value
+            return merged
+        return rec or cloud
 
     def _open_docx(self):
         rec = self._current_record()

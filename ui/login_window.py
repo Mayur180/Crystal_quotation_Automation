@@ -93,7 +93,13 @@ class LoginWindow:
                  font=("Segoe UI", 11, "bold"),
                  fg=TEXT_COLOR, bg=CARD_COLOR).pack(pady=(0, 4))
 
-        tk.Label(card, text="Quotation Manager  •  v4.0",
+        try:
+            from app.version_service import version_label
+            version_text = version_label()
+        except Exception:
+            version_text = "v4.0"
+
+        tk.Label(card, text=f"Quotation Manager  •  {version_text}",
                  font=("Segoe UI", 9),
                  fg=MUTED_COLOR, bg=CARD_COLOR).pack(pady=(0, 30))
 
@@ -184,7 +190,12 @@ class LoginWindow:
 
         self.error_label.config(text="")
 
-        session = verify_credentials(username, password)
+        self.login_btn.config(state="disabled", text="CHECKING…")
+        self.root.update_idletasks()
+        try:
+            session = verify_credentials(username, password)
+        finally:
+            self.login_btn.config(state="normal", text="LOGIN")
 
         if session is None:
             msg = describe_login_failure(username, password)

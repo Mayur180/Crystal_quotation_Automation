@@ -46,7 +46,7 @@ def _setup_paths():
 # The Tk is destroyed before returning.
 # ============================================================
 
-def _phase_login():
+def _phase_login(users_thread=None):
     """Show login. Returns UserSession on success, None on cancel."""
     import tkinter as tk
     from ui.login_window import LoginWindow
@@ -64,9 +64,17 @@ def _phase_login():
                 full_name=session_data.get("full_name", ""),
                 modules=session_data.get("modules", []),
             )
-            # Verify the user still exists and is active
+            # Verify the user still exists and is active. The local cache
+            # answers instantly; the sheet refresh started at startup is
+            # only waited on when the account is missing or disabled.
             from app.services.user_service import find_user_by_username
             user = find_user_by_username(saved_session.username)
+            if (not user or not user.get("is_active", True)) and users_thread:
+                try:
+                    users_thread.join(timeout=2.5)
+                except Exception:
+                    pass
+                user = find_user_by_username(saved_session.username)
             if user and user.get("is_active", True):
                 print(f"[auto-login] Welcome back, {saved_session.username}!")
                 from app.services.auth_service import _log_login_to_sheet
@@ -299,19 +307,21 @@ def main():
     # ---- SYNC USERS FROM GOOGLE SHEETS ----
     # Refresh in the background so the login window opens immediately. Only
     # block when there is no local user file yet (fresh PC).
+    users_thread = None
     try:
         from app.services.user_service import fetch_users_from_sheet
         from app.services.paths import get_data_root
         if (get_data_root() / "Users.json").exists():
             import threading
-            threading.Thread(target=fetch_users_from_sheet, daemon=True).start()
+            users_thread = threading.Thread(target=fetch_users_from_sheet, daemon=True)
+            users_thread.start()
         else:
             fetch_users_from_sheet()
     except Exception as e:
         print(f"[startup] Could not sync users: {e}")
 
     # ---- PHASE 1: LOGIN ----
-    session = _phase_login()
+    session = _phase_login(users_thread)
     if session is None:
         print("Login cancelled. Exiting.")
         return

@@ -314,8 +314,7 @@ def next_revision_number(quotation_number, existing_numbers=()):
     Revising CRY/26-27/067-R1 (or CRY/26-27/067) yields CRY/26-27/067-R2
     when R1 is the highest revision found in ``existing_numbers``.
     """
-    base, _ = split_revision(quotation_number)
-    highest = 0
+    base, highest = split_revision(quotation_number)
     for number in existing_numbers or ():
         other_base, rev = split_revision(number)
         if other_base == base and rev > highest:

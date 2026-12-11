@@ -48,7 +48,7 @@
     "email": "mayuresh1803@gmail.com",
     "created_at": "2026-11-20T18:18:16",
     "updated_at": "2026-11-20T19:34:42",
-    "last_used": "2026-11-23T17:07:34"
+    "last_used": "2026-11-28T13:57:37"
   },
   {
     "id": "a6dc76b2",
@@ -5454,7 +5454,7 @@
     "email": "",
     "created_at": "2026-11-23T18:24:57",
     "updated_at": "2026-11-23T18:24:57",
-    "last_used": ""
+    "last_used": "2026-11-27T11:58:56"
   },
   {
     "id": "5fbe1dc6",
@@ -8055,7 +8055,7 @@
     "email": "bds.999@gmail.com",
     "created_at": "2026-11-23T18:24:57",
     "updated_at": "2026-11-23T18:24:57",
-    "last_used": ""
+    "last_used": "2026-11-27T17:57:03"
   },
   {
     "id": "2795decb",
@@ -29733,23 +29733,6 @@
     "last_used": ""
   },
   {
-    "id": "90cc72d8",
-    "name": "A K SRIVASTAVA",
-    "company": "NATIONAL SUPPLYING CORPORATION",
-    "contact_person": "A K SRIVASTAVA",
-    "address": "",
-    "city": "",
-    "state": "",
-    "pincode": "",
-    "country": "India",
-    "gstin": "",
-    "phone": "9161971783",
-    "email": "",
-    "created_at": "2026-11-23T18:24:57",
-    "updated_at": "2026-11-23T18:24:57",
-    "last_used": ""
-  },
-  {
     "id": "ed7add86",
     "name": "MUFFADAL AKLERAWALA",
     "company": "NATIONAL TOOLS CENTRE",
@@ -50511,16 +50494,16 @@
     "name": "ASHISH KONDHALKAR",
     "company": "SUNTECH LANDRIANI MACHINE TOOLS PVT.KTD",
     "contact_person": "ASHISH KONDHALKAR",
-    "address": "",
-    "city": "",
-    "state": "",
-    "pincode": "",
+    "address": "Plot 19, Gat 605/2, Village Pirangut,  \n\nMukaiwadi Road, Pune - 412115,",
+    "city": "Pune",
+    "state": "Maharashtra",
+    "pincode": "412115",
     "country": "India",
-    "gstin": "",
+    "gstin": "27AACCS9575K1ZN",
     "phone": "9922404869",
     "email": "broaches@suntechlandriani.com",
     "created_at": "2026-11-23T18:24:57",
-    "updated_at": "2026-11-23T18:24:57",
+    "updated_at": "2026-11-25T17:05:13",
     "last_used": ""
   },
   {
@@ -59056,5 +59039,22 @@
     "created_at": "2026-11-24T12:23:52",
     "updated_at": "2026-11-24T12:23:52",
     "last_used": ""
+  },
+  {
+    "id": "f02e9fef",
+    "name": "S poojakiran",
+    "company": "SRI RAMA INDUSTRIAL PRODUCTS & SUPPLIES",
+    "contact_person": "",
+    "address": "No 6/205 , narayanswamy layout , anekal",
+    "city": "Bangalore",
+    "state": "Karnataka",
+    "pincode": "562106",
+    "country": "",
+    "gstin": "",
+    "phone": "",
+    "email": "sriramaips2017@gmail.com",
+    "created_at": "2026-11-28",
+    "updated_at": "2026-11-28T13:55:09",
+    "last_used": "2026-11-28T14:05:14"
   }
 ]

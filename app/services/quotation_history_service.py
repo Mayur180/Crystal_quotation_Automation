@@ -240,8 +240,17 @@ def save_quotation(result):
         return record
 
     # ---- Send to Google Sheet (fire and forget) ----
+    global _CLOUD_CACHE
+    _CLOUD_CACHE = None
     try:
-        from app.services.cloud_sync import invalidate_quotes_cache
+        from app.services.cloud_sync import (
+            invalidate_quotes_cache,
+            unmark_quotation_deleted,
+        )
+        # Saving/regenerating a quotation reactivates it; a stale delete
+        # tombstone would otherwise keep hiding it from the list even
+        # though its row exists in the sheet.
+        unmark_quotation_deleted(record["quotation_number"])
         invalidate_quotes_cache()
     except Exception:
         pass

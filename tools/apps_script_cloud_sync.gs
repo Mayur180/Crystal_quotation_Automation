@@ -3,7 +3,7 @@
  * Google Apps Script Web App
  *
  * Sheets used:
- *   Quotations, QuotationItems, Customers, Users, Leads, Logins, Catalog
+ *   Quotations, QuotationItems, Customers, Users, Leads, Logins, Catalog, Terms
  *
  * Script Properties (Project Settings > Script Properties):
  *   ADMIN_EMAIL          Optional; defaults to mayuresh1803@gmail.com
@@ -59,6 +59,12 @@ var LOGINS_HEADERS = [
 
 var CATALOG_HEADERS = [
   "Model", "Name", "Description", "Price", "Category", "HSN", "Unit", "Tax"
+];
+
+// Terms & Conditions, kept in display order. Saving replaces the whole
+// list so every PC shows exactly the same terms.
+var TERMS_HEADERS = [
+  "Order", "Title", "Value", "Updated"
 ];
 
 var DEFAULT_BACKUP_FOLDER_NAME = "CRYSTAL_Backup";
@@ -186,6 +192,43 @@ function dateForApi_(value) {
   return value === null || value === undefined ? "" : value;
 }
 
+// One canonical day key for comparisons: Date, yyyy-mm-dd, dd-mm-yyyy and
+// dd/mm/yyyy all collapse to "yyyy-MM-dd". Anything else is returned as text.
+function dayKey_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, Session.getScriptTimeZone(), "yyyy-MM-dd");
+  }
+  var text = cleanString_(value);
+  if (!text) return "";
+  var m = text.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+  if (m) {
+    return m[3] + "-" + (m[2].length < 2 ? "0" + m[2] : m[2]) +
+      "-" + (m[1].length < 2 ? "0" + m[1] : m[1]);
+  }
+  m = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) {
+    return m[1] + "-" + (m[2].length < 2 ? "0" + m[2] : m[2]) +
+      "-" + (m[3].length < 2 ? "0" + m[3] : m[3]);
+  }
+  var parsed = new Date(text);
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, Session.getScriptTimeZone(), "yyyy-MM-dd");
+  }
+  return text;
+}
+
+// Users sheet stores Active as TRUE/FALSE text so both humans and the
+// desktop client read it the same way.
+function activeCell_(value) {
+  if (value === true) return "TRUE";
+  if (value === false) return "FALSE";
+  var text = cleanString_(value).toLowerCase();
+  if (!text) return "";
+  if (["true", "yes", "y", "1", "active"].indexOf(text) >= 0) return "TRUE";
+  if (["false", "no", "n", "0", "inactive"].indexOf(text) >= 0) return "FALSE";
+  return "";
+}
+
 function rowToObject_(headers, row, normalizeHeaders) {
   var obj = {};
   for (var i = 0; i < headers.length; i++) {
@@ -275,13 +318,11 @@ function handleLead(data) {
     }
 
     var customer = cleanString_(data.customer);
-    var leadDate = cleanString_(data.date);
 
     for (var j = 1; j < rows.length; j++) {
-      var existingDate = dateForApi_(rows[j][0]);
       if (
         cleanString_(rows[j][1]) === customer &&
-        cleanString_(existingDate) === leadDate
+        dayKey_(rows[j][0]) === dayKey_(data.date)
       ) {
         return respond({ status: "ok", note: "duplicate" });
       }
@@ -360,8 +401,8 @@ function handleUser(data) {
       }
     }
 
-    var active = data.is_active;
-    if (active === undefined || active === null) active = "";
+    var active = activeCell_(data.is_active);
+    if (active === "") active = activeCell_(data.active);
 
     var row = [
       new Date(),
@@ -382,6 +423,24 @@ function handleUser(data) {
 
     sheet.appendRow(row);
     return respond({ status: "ok", note: "new" });
+  });
+}
+
+
+function handleDeleteUser(data) {
+  return withScriptLock_(function () {
+    var sheet = ensureSheet("Users", USERS_HEADERS);
+    var userId = cleanString_(data.user_id);
+    if (!userId) throw new Error("user_id is required to delete a user.");
+
+    var values = sheet.getDataRange().getValues();
+    for (var i = 1; i < values.length; i++) {
+      if (cleanString_(values[i][1]) === userId) {
+        sheet.deleteRow(i + 1);
+        return respond({ status: "ok", deleted: userId });
+      }
+    }
+    return respond({ status: "ok", deleted: "", note: "not found" });
   });
 }
 
@@ -766,7 +825,7 @@ function handleUpdateStatus(data) {
       if (cleanString_(values[i][2]) === quotationNumber) {
         sheet.getRange(i + 1, statusCol + 1).setValue(newStatus);
         if (updatedCol >= 0) {
-          sheet.getRange(i + 1, updatedCol + 1).setValue(new Date().toISOString());
+          sheet.getRange(i + 1, updatedCol + 1).setValue(new Date());
         }
         updated++;
       }
@@ -802,7 +861,10 @@ function handleCustomer(data) {
         cleanString_(row[5]).toLowerCase() === email.toLowerCase();
 
       if (sameNameCompany || samePhone || sameEmail) {
-        sheet.getRange(i + 1, CUSTOMERS_HEADERS.length).setValue(new Date());
+        var updatedCol = CUSTOMERS_HEADERS.indexOf("Updated") + 1;
+        if (updatedCol > 0) {
+          sheet.getRange(i + 1, updatedCol).setValue(new Date());
+        }
         return respond({ status: "ok", note: "existing" });
       }
     }
@@ -884,10 +946,21 @@ function handleCustomersBulk(data) {
       var ek2 = email.toLowerCase();
       var nk2 = pairKey_(name, company);
 
+      // -1 marks a contact already queued earlier in this same batch —
+      // skip it instead of treating the sentinel as a sheet row number.
+      if (
+        (pk2 && byPhone[pk2] === -1) ||
+        (ek2 && byEmail[ek2] === -1) ||
+        (nk2 && byPair[nk2] === -1)
+      ) {
+        skipped++;
+        continue;
+      }
+
       var rowIndex =
-        (pk2 && byPhone[pk2]) ||
-        (ek2 && byEmail[ek2]) ||
-        (nk2 && byPair[nk2]) || 0;
+        (pk2 && byPhone[pk2] > 0 ? byPhone[pk2] : 0) ||
+        (ek2 && byEmail[ek2] > 0 ? byEmail[ek2] : 0) ||
+        (nk2 && byPair[nk2] > 0 ? byPair[nk2] : 0) || 0;
 
       if (rowIndex) {
         var existing = values[rowIndex - 1];
@@ -1000,21 +1073,89 @@ function handleGetCustomers() {
 
 
 // -----------------------------------------------------------------------------
+// TERMS & CONDITIONS
+// -----------------------------------------------------------------------------
+
+function handleSaveTerms(data) {
+  return withScriptLock_(function () {
+    var sheet = ensureSheet("Terms", TERMS_HEADERS);
+    var terms = data.terms;
+
+    if (!(terms instanceof Array)) {
+      return respond({
+        status: "error",
+        message: "save_terms expects a terms list."
+      });
+    }
+
+    var now = new Date();
+    var rows = [];
+    for (var i = 0; i < terms.length; i++) {
+      var item = terms[i] || {};
+      var title = cleanString_(item.title);
+      var value = cleanString_(item.value);
+      if (!title || !value) continue;
+      rows.push([i + 1, title, value, now]);
+    }
+
+    if (sheet.getLastRow() > 1) {
+      sheet.getRange(2, 1, sheet.getLastRow() - 1, TERMS_HEADERS.length)
+        .clearContent();
+    }
+    if (rows.length) {
+      sheet.getRange(2, 1, rows.length, TERMS_HEADERS.length).setValues(rows);
+    }
+
+    SpreadsheetApp.flush();
+    return respond({ status: "ok", count: rows.length });
+  });
+}
+
+function handleGetTerms() {
+  var sheet = getSpreadsheet_().getSheetByName("Terms");
+  var out = [];
+
+  if (sheet && sheet.getLastRow() > 1) {
+    var rows = sheet
+      .getRange(2, 1, sheet.getLastRow() - 1, TERMS_HEADERS.length)
+      .getValues();
+    rows.sort(function (a, b) {
+      return Number(a[0] || 0) - Number(b[0] || 0);
+    });
+    for (var i = 0; i < rows.length; i++) {
+      var title = cleanString_(rows[i][1]);
+      var value = cleanString_(rows[i][2]);
+      if (title && value) out.push({ title: title, value: value });
+    }
+  }
+
+  return respond({ status: "ok", terms: out });
+}
+
+
+// -----------------------------------------------------------------------------
 // GOOGLE DRIVE HELPERS
 // -----------------------------------------------------------------------------
 
 function _uploadToDrive(base64Data, filename, subfolder, mimeType) {
   if (!base64Data) return "";
 
+  var MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
   var rawBase64 = String(base64Data).replace(/^data:[^,]*;base64,/, "");
   rawBase64 = rawBase64.replace(/\s/g, "");
   if (!rawBase64) throw new Error("The uploaded file data is empty.");
+  if (rawBase64.length > Math.ceil(MAX_UPLOAD_BYTES * 4 / 3) + 4096) {
+    throw new Error("File is larger than the 25 MB upload limit: " + filename);
+  }
 
   var bytes;
   try {
     bytes = Utilities.base64Decode(rawBase64);
   } catch (err) {
     throw new Error("Invalid base64 data for " + filename + ".");
+  }
+  if (bytes.length > MAX_UPLOAD_BYTES) {
+    throw new Error("File is larger than the 25 MB upload limit: " + filename);
   }
 
   var safeFilename = String(filename || "upload")
@@ -1073,9 +1214,11 @@ function doPost(e) {
     if (action === "delete_quotation") return handleDeleteQuotation(data);
     if (action === "update_status") return handleUpdateStatus(data);
     if (action === "user") return handleUser(data);
+    if (action === "delete_user") return handleDeleteUser(data);
     if (action === "lead" || action === "lead_update") return handleLead(data);
     if (action === "catalog_bulk") return handleCatalogBulk(data);
     if (action === "login") return handleLogin(data);
+    if (action === "save_terms") return handleSaveTerms(data);
 
     return respond({
       status: "error",
@@ -1098,6 +1241,7 @@ function doGet(e) {
     if (action === "get_users") return handleGetUsers();
     if (action === "get_catalog") return handleGetCatalog();
     if (action === "get_customers") return handleGetCustomers();
+    if (action === "get_terms") return handleGetTerms();
 
     return respond({
       status: "ok",
@@ -1186,6 +1330,7 @@ function setupSheets() {
   ensureSheet("Leads", LEADS_HEADERS);
   ensureSheet("Logins", LOGINS_HEADERS);
   ensureSheet("Catalog", CATALOG_HEADERS);
+  ensureSheet("Terms", TERMS_HEADERS);
 }
 
 function createDailyReminderTrigger() {

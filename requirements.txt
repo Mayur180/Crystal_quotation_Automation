@@ -5,3 +5,4 @@ docx2pdf
 pywin32
 requests
 bcrypt
+fpdf2

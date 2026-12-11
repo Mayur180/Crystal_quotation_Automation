@@ -227,7 +227,7 @@ STANDARD_TERMS = [
     ("Delivery",
      "WITHIN 2-3 WEEKS"),
     ("Payment",
-     "50% ADVANCE AND BALANCE AGAINST PROFORMA INVOICE"),
+     "50% ADVANCE AND BALANCE AGAINST PROFORMA INVOICE and 30 days credits"),
     ("Transport Charges",
      "FREIGHT TO PAY BASIS"),
     ("Validity",
@@ -235,24 +235,6 @@ STANDARD_TERMS = [
     ("Warranty",
      "1 Year warranty from the date of purchase. Warranty applicable on manufacturing defects only."),
 ]
-
-
-# ============================================================
-# TERMS PERSISTENCE FILE
-# ============================================================
-
-# Module-aware terms file:
-#   Crystal → data/Crystal/custom_terms.json
-#   VMM     → data/VMM/custom_terms.json
-try:
-    from app.services.paths import get_data_dir
-    TERMS_FILE = str(get_data_dir() / "custom_terms.json")
-except Exception:
-    TERMS_FILE = os.path.join(
-        PROJECT_ROOT,
-        "data",
-        "custom_terms.json",
-    )
 
 
 # ============================================================
@@ -353,8 +335,9 @@ class QuotationForm(tk.Toplevel):
         self.items = []
         self.term_rows = []
 
-        # Custom terms loaded from disk
+        # Custom terms loaded from disk (shared across PCs via the sheet)
         self.custom_terms = self._load_terms()
+        self._terms_editor_open = False
 
         self._create_variables()
 
@@ -378,73 +361,21 @@ class QuotationForm(tk.Toplevel):
             except Exception:
                 pass
 
+        self._refresh_terms_from_cloud()
+
 
     # ========================================================
     # TERMS PERSISTENCE
     # ========================================================
 
     def _load_terms(self):
-        """Load custom terms from disk, fall back to STANDARD_TERMS."""
+        """Load terms from the shared store, fall back to STANDARD_TERMS."""
 
         try:
-
-            if os.path.isfile(TERMS_FILE):
-
-                with open(
-                    TERMS_FILE,
-                    "r",
-                    encoding="utf-8"
-                ) as handle:
-
-                    data = json.load(handle)
-
-                # Shape A — list of {"title": ..., "value": ...}
-                if isinstance(data, list) and data:
-
-                    result = []
-
-                    for item in data:
-
-                        if isinstance(item, dict):
-
-                            title = str(
-                                item.get("title", "")
-                            ).strip()
-
-                            value = str(
-                                item.get("value", "")
-                            ).strip()
-
-                            if title and value:
-
-                                result.append(
-                                    (title, value)
-                                )
-
-                    if result:
-                        return result
-
-                # Shape B — {"terms": {"Delivery": "...", ...}}
-                if isinstance(data, dict) and "terms" in data:
-
-                    terms_dict = data.get("terms") or {}
-
-                    if isinstance(terms_dict, dict):
-
-                        result = []
-
-                        for title, value in terms_dict.items():
-
-                            t = str(title).strip()
-                            v = str(value).strip()
-
-                            if t and v:
-
-                                result.append((t, v))
-
-                        if result:
-                            return result
-
+            from app.services import terms_service
+            terms = terms_service.get_terms()
+            if terms:
+                return terms
         except Exception:
             pass
 
@@ -455,38 +386,11 @@ class QuotationForm(tk.Toplevel):
 
 
     def _save_terms(self):
-        """Persist custom terms to disk."""
+        """Persist terms locally and push them to the shared sheet."""
 
         try:
-
-            os.makedirs(
-                os.path.dirname(TERMS_FILE),
-                exist_ok=True
-            )
-
-            payload = [
-
-                {
-                    "title": title,
-                    "value": value,
-                }
-
-                for title, value in self.custom_terms
-            ]
-
-            with open(
-                TERMS_FILE,
-                "w",
-                encoding="utf-8"
-            ) as handle:
-
-                json.dump(
-                    payload,
-                    handle,
-                    indent=2,
-                    ensure_ascii=False
-                )
-
+            from app.services import terms_service
+            terms_service.save_terms(self.custom_terms)
             return True
 
         except Exception as exc:
@@ -501,6 +405,38 @@ class QuotationForm(tk.Toplevel):
             )
 
             return False
+
+
+    def _refresh_terms_from_cloud(self):
+        """Pick up terms saved on another PC without blocking the form."""
+
+        import threading
+
+        def worker():
+            try:
+                from app.services import terms_service
+                cloud = terms_service.fetch_from_cloud()
+                if not cloud:
+                    return
+                if list(self.custom_terms) == list(cloud):
+                    return
+                terms_service.save_local(cloud)
+                self.after(0, lambda: self._apply_cloud_terms(cloud))
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+
+    def _apply_cloud_terms(self, terms):
+        try:
+            if not self.winfo_exists() or self._terms_editor_open:
+                return
+            self.custom_terms = list(terms)
+            if self.current_step == 4:
+                self._render_terms()
+        except Exception:
+            pass
 
 
     # ========================================================
@@ -1485,6 +1421,7 @@ class QuotationForm(tk.Toplevel):
         state = get_state_by_city(city)
         if state:
             self.state.set(state)
+            self._sync_gst_type_with_state()
 
     def _auto_fill_state_from_text(self, event=None):
         """Resolve a typed state abbreviation or full state name."""
@@ -1496,6 +1433,7 @@ class QuotationForm(tk.Toplevel):
         state = resolve_state(value)
         if state and self.state.get() != state:
             self.state.set(state)
+        self._sync_gst_type_with_state()
 
     def _normalize_selected_state(self, event=None):
         """Normalize a state selected from the combobox."""
@@ -1507,6 +1445,27 @@ class QuotationForm(tk.Toplevel):
         state = resolve_state(value)
         if state:
             self.state.set(state)
+        self._sync_gst_type_with_state()
+
+    def _sync_gst_type_with_state(self):
+        """Pick the GST mode from the customer state.
+
+        Intra-state (the customer is in the company's own state) is billed
+        as CGST + SGST; every other state is inter-state, so IGST.
+        """
+        state = (self.state.get() or "").strip().lower()
+        if not state:
+            return
+        try:
+            from app.services.company_settings_service import load_settings
+            home_state = str(
+                load_settings().get("state") or "Maharashtra"
+            ).strip().lower()
+        except Exception:
+            home_state = "maharashtra"
+        self.gst_type.set(
+            "CGST + SGST" if state == home_state else "IGST"
+        )
 
 
     # ========================================================
@@ -2797,20 +2756,33 @@ class QuotationForm(tk.Toplevel):
 
     def _open_terms_editor(self):
 
-        editor = TermsEditor(
-            parent=self,
-            terms=self.custom_terms
-        )
+        editor = None
+        self._terms_editor_open = True
+        try:
+            editor = TermsEditor(
+                parent=self,
+                terms=self.custom_terms
+            )
+            self.wait_window(editor)
+        finally:
+            self._terms_editor_open = False
 
-        self.wait_window(editor)
-
-        if editor.result is not None:
+        if editor is not None and editor.result is not None:
 
             self.custom_terms = editor.result
 
-            self._save_terms()
+            saved = self._save_terms()
 
             self._render_terms()
+
+            if saved:
+                try:
+                    self.status_text.set(
+                        "Terms saved. Other PCs receive them on their "
+                        "next refresh."
+                    )
+                except Exception:
+                    pass
 
 
     # ========================================================
@@ -3590,6 +3562,7 @@ class QuotationForm(tk.Toplevel):
         _set("pincode",       data.get("customer_pincode") or data.get("pincode"))
         _set("gstin",         data.get("customer_gstin") or data.get("gstin"))
         _set("contact_person",data.get("contact_person"))
+        self._sync_gst_type_with_state()
 
         # ---- product block (only if a model is present) ----
         model = (data.get("model") or "").strip()
@@ -3608,7 +3581,10 @@ class QuotationForm(tk.Toplevel):
                 pass
 
         # ---- cart lines, discounts and commercial settings ----
-        self._restore_record_details(data)
+        try:
+            self._restore_record_details(data)
+        except Exception:
+            pass
 
         # ---- jump to Product page (Step 2) ----
         try:
@@ -3625,8 +3601,15 @@ class QuotationForm(tk.Toplevel):
             except Exception:
                 return default
 
+        raw_items = data.get("items") or []
+        if isinstance(raw_items, str):
+            try:
+                raw_items = json.loads(raw_items)
+            except Exception:
+                raw_items = []
+
         items = []
-        for raw in (data.get("items") or []):
+        for raw in raw_items:
             if not isinstance(raw, dict):
                 continue
             model = str(raw.get("model") or "").strip()
@@ -3664,6 +3647,13 @@ class QuotationForm(tk.Toplevel):
                 pass
 
         totals = data.get("totals") or {}
+        if isinstance(totals, str):
+            try:
+                totals = json.loads(totals)
+            except Exception:
+                totals = {}
+        if not isinstance(totals, dict):
+            totals = {}
 
         transportation = _num(
             totals.get("transportation", data.get("transportation"))
@@ -3680,6 +3670,10 @@ class QuotationForm(tk.Toplevel):
         ).strip()
         if gst_type:
             self.gst_type.set(gst_type)
+            if gst_type.lower() != "no gst":
+                # The customer's state decides intra- vs inter-state, even
+                # when an older saved copy used the wrong mode.
+                self._sync_gst_type_with_state()
 
         gst_rate = _num(totals.get("gst_rate"))
         if gst_rate > 0:
@@ -4131,7 +4125,8 @@ class QuotationForm(tk.Toplevel):
                 "igst_percent": data.get("gst_rate", 18) if data.get("gst_type") == "IGST" else None,
                 "gst_type": data.get("gst_type", "CGST + SGST"),
                 "gst_rate": data.get("gst_rate", 18),
-                "selected_terms": data.get("selected_terms", []),
+                "selected_terms": (data.get("selected_terms")
+                                   or data.get("terms") or []),
                 "items": data.get("items", []),
                 "quotation_number": data.get("quotation_number"),
                 "doc_type": data.get("doc_type", "quotation"),
@@ -4271,7 +4266,18 @@ class QuotationForm(tk.Toplevel):
 
         picker = tk.Toplevel(self)
         picker.title("Pick a saved customer")
-        picker.geometry("640x540")
+
+        try:
+            screen_w = picker.winfo_screenwidth()
+            screen_h = picker.winfo_screenheight()
+        except Exception:
+            screen_w, screen_h = 1366, 768
+        win_w = min(1060, max(880, screen_w - 120))
+        win_h = min(760, max(580, screen_h - 120))
+        win_x = max(0, (screen_w - win_w) // 2)
+        win_y = max(0, (screen_h - win_h) // 2 - 24)
+        picker.geometry(f"{win_w}x{win_h}+{win_x}+{win_y}")
+        picker.minsize(820, 560)
         picker.configure(bg=self.BG)
         picker.transient(self)
         picker.grab_set()
@@ -4303,7 +4309,7 @@ class QuotationForm(tk.Toplevel):
         search_entry.focus_set()
 
         tk.Label(
-            picker, text="Type a name, company or phone number",
+            picker, text="Type a name, company, phone, city or GSTIN",
             bg=self.BG, fg=T.TEXT_FAINT, font=T.FONT_TINY,
         ).pack(anchor="w", padx=26, pady=(0, 10))
 
@@ -4312,44 +4318,74 @@ class QuotationForm(tk.Toplevel):
                            highlightthickness=1)
         btn_row.pack(side="bottom", fill="x")
 
-        tk.Button(
-            btn_row, text="Cancel", command=picker.destroy,
-            bg=T.SURFACE, fg=T.TEXT_BODY,
-            activebackground=T.SURFACE_HOVER,
-            activeforeground=T.TEXT,
-            relief="flat", bd=0, highlightthickness=1,
-            highlightbackground=self.BORDER,
-            font=T.FONT_BODY, cursor="hand2",
-            padx=20, pady=7,
-        ).pack(side="right", padx=(8, 24), pady=14)
+        W.GhostButton(
+            btn_row, "Cancel", picker.destroy, padx=18, pady=7,
+        ).pack(side="right", padx=(0, 24), pady=13)
+        W.PrimaryButton(
+            btn_row, "Use selected",
+            lambda: apply_selection(), padx=20, pady=8,
+        ).pack(side="right", padx=(0, 8), pady=13)
 
-        tk.Button(
-            btn_row, text="Use selected",
-            command=lambda: apply_selection(),
-            bg=self.RED, fg="white",
-            activebackground=self.RED_DARK,
-            activeforeground="white",
-            relief="flat", bd=0, highlightthickness=0,
-            font=T.FONT_BODY_B, cursor="hand2",
-            padx=22, pady=8,
-        ).pack(side="right", pady=14)
+        # ── Full details of the highlighted record ────────────────
+        detail = tk.Frame(
+            picker, bg=T.SURFACE,
+            highlightbackground=self.BORDER, highlightthickness=1,
+        )
+        detail.pack(side="bottom", fill="x", padx=24, pady=(0, 14))
+
+        d_inner = tk.Frame(detail, bg=T.SURFACE)
+        d_inner.pack(fill="x", padx=16, pady=10)
+
+        tk.Label(
+            d_inner, text="SELECTED CUSTOMER",
+            bg=T.SURFACE, fg=T.TEXT_MUTED, font=T.FONT_LABEL,
+        ).pack(anchor="w")
+        detail_name = tk.Label(
+            d_inner, text="Nothing selected yet",
+            bg=T.SURFACE, fg=T.TEXT, font=T.FONT_BODY_B,
+            anchor="w", justify="left",
+        )
+        detail_name.pack(anchor="w", pady=(2, 0))
+        detail_addr = tk.Label(
+            d_inner, text="",
+            bg=T.SURFACE, fg=T.TEXT_BODY, font=T.FONT_SMALL,
+            anchor="w", justify="left",
+        )
+        detail_addr.pack(anchor="w")
+        detail_meta = tk.Label(
+            d_inner, text="",
+            bg=T.SURFACE, fg=T.TEXT_FAINT, font=T.FONT_SMALL,
+            anchor="w", justify="left",
+        )
+        detail_meta.pack(anchor="w")
 
         list_wrap = tk.Frame(
             picker, bg=T.SURFACE,
             highlightbackground=self.BORDER, highlightthickness=1,
         )
-        list_wrap.pack(fill="both", expand=True, padx=24, pady=(0, 16))
+        list_wrap.pack(fill="both", expand=True, padx=24, pady=(0, 14))
 
-        listbox = tk.Listbox(
+        tree = ttk.Treeview(
             list_wrap,
-            bg=T.SURFACE, fg=self.TEXT,
-            relief="flat", bd=0, highlightthickness=0,
-            font=T.FONT_BODY,
-            activestyle="none",
-            selectbackground=T.ACCENT_SOFT,
-            selectforeground=self.TEXT,
+            columns=("name", "company", "phone", "city", "gstin"),
+            show="headings", selectmode="browse",
         )
-        listbox.pack(fill="both", expand=True, padx=2, pady=2)
+        for col, heading, width in (
+            ("name", "Name", 190),
+            ("company", "Company", 250),
+            ("phone", "Phone", 125),
+            ("city", "City", 140),
+            ("gstin", "GSTIN", 170),
+        ):
+            tree.heading(col, text=heading, anchor="w")
+            tree.column(col, width=width, anchor="w", stretch=(col in ("company",)))
+        tree.tag_configure("evenrow", background=T.SURFACE_ALT)
+        tree.tag_configure("oddrow", background=T.SURFACE)
+
+        vsb = ttk.Scrollbar(list_wrap, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y", pady=2, padx=(0, 2))
+        tree.pack(side="left", fill="both", expand=True, padx=2, pady=2)
 
         def customer_value(record, *keys):
             for key in keys:
@@ -4358,21 +4394,81 @@ class QuotationForm(tk.Toplevel):
                     return str(value)
             return ""
 
-        records.sort(key=lambda r: customer_value(r, "name", "contact_person").lower())
+        records.sort(key=lambda r: (
+            customer_value(r, "name", "contact_person").lower(),
+            customer_value(r, "company", "company_name").lower(),
+            customer_value(r, "city").lower(),
+        ))
 
-        VISIBLE_CAP = 200
+        VISIBLE_CAP = 500
         _state = {"filtered": [], "after_id": None}
+
+        def _show_details(record):
+            name = customer_value(record, "name", "contact_person")
+            company = customer_value(record, "company", "company_name")
+            line = name if not company or company.lower() == name.lower() \
+                else f"{name}  ·  {company}"
+            detail_name.configure(text=line or "Unnamed customer")
+
+            parts = [customer_value(record, k) for k in
+                     ("address", "city", "state", "pincode", "country")]
+            address = ", ".join(p for p in parts if p)
+            detail_addr.configure(text=address or "No address on file")
+
+            phone = customer_value(record, "phone")
+            gstin = customer_value(record, "gstin").upper()
+            meta = "    ".join(
+                p for p in (
+                    f"Phone: {phone}" if phone else "",
+                    f"GSTIN: {gstin}" if gstin else "",
+                ) if p
+            )
+            detail_meta.configure(text=meta or "No phone / GSTIN on file")
+
+        def _clear_details(text="Nothing selected yet"):
+            detail_name.configure(text=text)
+            detail_addr.configure(text="")
+            detail_meta.configure(text="")
+
+        def _on_select(_e=None):
+            sel = tree.selection()
+            if not sel:
+                _clear_details()
+                return
+            try:
+                idx = int(sel[0])
+            except ValueError:
+                return
+            filtered = _state["filtered"]
+            if 0 <= idx < len(filtered):
+                _show_details(filtered[idx])
+
+        tree.bind("<<TreeviewSelect>>", _on_select)
 
         def _render(filtered):
             _state["filtered"] = filtered
-            listbox.delete(0, "end")
-            for r in filtered[:VISIBLE_CAP]:
-                label = (
-                    f"{customer_value(r, 'name', 'contact_person')}  -  "
-                    f"{customer_value(r, 'company', 'company_name')}  -  "
-                    f"{customer_value(r, 'phone')}"
+            for iid in tree.get_children():
+                tree.delete(iid)
+            for idx, r in enumerate(filtered[:VISIBLE_CAP]):
+                tree.insert(
+                    "", "end", iid=str(idx),
+                    values=(
+                        customer_value(r, "name", "contact_person"),
+                        customer_value(r, "company", "company_name"),
+                        customer_value(r, "phone"),
+                        customer_value(r, "city"),
+                        customer_value(r, "gstin").upper(),
+                    ),
+                    tags=("evenrow" if idx % 2 == 0 else "oddrow",),
                 )
-                listbox.insert("end", label)
+            tree.yview_moveto(0)
+            if filtered:
+                tree.selection_set("0")
+                tree.focus("0")
+                tree.see("0")
+                _show_details(filtered[0])
+            else:
+                _clear_details("No matching customers — try another search")
 
         def _apply_filter():
             q = search_var.get().strip().lower()
@@ -4384,6 +4480,9 @@ class QuotationForm(tk.Toplevel):
                 if q in customer_value(r, "name", "contact_person").lower()
                 or q in customer_value(r, "company", "company_name").lower()
                 or q in customer_value(r, "phone").lower()
+                or q in customer_value(r, "city").lower()
+                or q in customer_value(r, "state").lower()
+                or q in customer_value(r, "gstin").lower()
             ]
             _render(matches)
 
@@ -4396,10 +4495,19 @@ class QuotationForm(tk.Toplevel):
         _apply_filter()
 
         def apply_selection():
-            sel = listbox.curselection()
+            sel = tree.selection()
             if not sel:
+                messagebox.showinfo(
+                    "Select a customer",
+                    "Choose a row in the list, then click Use selected.",
+                    parent=picker,
+                )
                 return
-            record = _state["filtered"][sel[0]]
+            try:
+                idx = int(sel[0])
+            except ValueError:
+                return
+            record = _state["filtered"][idx]
 
             self.customer_name.set(customer_value(record, 'name', 'contact_person'))
             self.company.set(customer_value(record, 'company', 'company_name'))
@@ -4407,6 +4515,7 @@ class QuotationForm(tk.Toplevel):
             self.address.set(customer_value(record, 'address'))
             self.city.set(customer_value(record, 'city'))
             self.state.set(customer_value(record, 'state'))
+            self._sync_gst_type_with_state()
             self.pincode.set(customer_value(record, 'pincode', 'pin'))
             self.country.set(customer_value(record, 'country') or "India")
             self.gstin.set(customer_value(record, 'gstin').upper())
@@ -4422,7 +4531,15 @@ class QuotationForm(tk.Toplevel):
             self._update_summary()
             picker.destroy()
 
-        listbox.bind("<Double-Button-1>", lambda e: apply_selection())
+        tree.bind("<Double-Button-1>", lambda e: apply_selection())
+        picker.bind("<Return>", lambda e: apply_selection())
+        picker.bind("<KP_Enter>", lambda e: apply_selection())
+        try:
+            from ui.common.ui_helpers import install_modal_shortcuts
+            install_modal_shortcuts(picker, on_escape=picker.destroy)
+        except Exception:
+            picker.bind("<Escape>", lambda e: picker.destroy())
+        picker.protocol("WM_DELETE_WINDOW", picker.destroy)
 
     def _open_preview(self):
         if not self._validate_customer():

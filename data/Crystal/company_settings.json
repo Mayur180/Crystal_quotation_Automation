@@ -1,10 +1,23 @@
 {
-  "company_name": "ARMATECH ASSOCIATES",
-  "tagline": "A Name With Magnetic Fame",
+  "name": "ARMATECH ASSOCIATES",
+  "state": "Maharashtra",
+  "state_code": "27",
+  "brand": "CRYSTAL VMM",
   "address": "W-174A, 'S' BLOCK, BHOSARI, PUNE - 411026",
   "phone": "7020991684",
   "email": "armatech@gmail.com",
-  "gstin": "27AAKCA9634B1ZT",
-  "state": "Maharashtra",
-  "state_code": "27"
+  "website": "www.armatechassociates.com",
+  "tagline": "A Name With Magnetic Fame",
+  "logo_path": "assets/logo/armatech_logo.png",
+  "prefix": "AA/VMM",
+  "financial_year": "26-27",
+  "validity_days": 60,
+  "packing_percent": 3.0,
+  "cgst_percent": 9.0,
+  "sgst_percent": 9.0,
+  "payment_terms": "100% advance with purchase order",
+  "warranty": "One year against manufacturing defects",
+  "delivery": "Within 4–6 weeks from confirmed order",
+  "freight": "To pay basis",
+  "installation": "Free by engineers"
 }
